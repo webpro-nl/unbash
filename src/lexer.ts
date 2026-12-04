@@ -4099,6 +4099,7 @@ export class Lexer {
     }
 
     // Slow path: just track position (source is copied verbatim, so slice at end)
+    const errorCount = this._errors?.length ?? 0;
     let caseDepth = 0;
     // Parentheses opened since the innermost `case` began. A `)` only terminates a case
     // pattern when nothing is open — otherwise it closes a pattern's leading `(`, an
@@ -4468,6 +4469,21 @@ export class Lexer {
           wordStart = wc < 128 && (charType[wc] & 1) !== 0;
           this.pos++;
         }
+      }
+    }
+    // The scan ran out of input, for example after taking `<<` in a subscript for a heredoc or an
+    // argument `case` for a keyword: the grammar decides. Inputs the scan closes never get here.
+    if (useGrammar && !quoteOnly && this._nestingDepth < MAX_SYNTAX_NESTING) {
+      const end = this.findSubstitutionEnd(start, len);
+      if (end !== -1) {
+        const errors = this._errors;
+        if (errors !== null && errors.length > errorCount) {
+          const kept = errors.slice(errorCount).filter((error) => error.pos < end);
+          errors.length = errorCount;
+          errors.push(...kept);
+        }
+        this.pos = end;
+        return bt ? src.slice(start, end - 1) : "";
       }
     }
     // Ran out of input before the closing paren. A quoted scan owns the `$(` it opened: the

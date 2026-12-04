@@ -52,7 +52,12 @@ import { LexContext, Token, Lexer, TokenValue } from "./lexer.ts";
 import { MAX_SYNTAX_NESTING } from "./limits.ts";
 import { parseArithmeticWithParts } from "./arithmetic-parts.ts";
 import { computeBareWordParts, wordPartsResolver, embeddedPartsResolver } from "./parts.ts";
-import { createSubstitutionContext, substitutionBoundaries, type SubstitutionContext } from "./substitution-context.ts";
+import {
+  createSubstitutionContext,
+  substitutionBoundaries,
+  substitutionFailures,
+  type SubstitutionContext,
+} from "./substitution-context.ts";
 import { WordImpl } from "./word.ts";
 import { AssignmentImpl } from "./assignment.ts";
 import { CommandImpl } from "./command.ts";
@@ -425,6 +430,7 @@ function findSubstitutionEnd(
   depth: number,
   context: SubstitutionContext,
 ): number {
+  if (end <= (context.failures?.get(start) ?? -1)) return -1;
   const boundaries = new Map<number, number | undefined>([[start, undefined]]);
   const pending: SubstitutionBoundary[] = [{ start, end, depth }];
   // Resolve nested requests before retrying their enclosing boundary, without growing the JavaScript stack.
@@ -436,6 +442,10 @@ function findSubstitutionEnd(
     if (pending.length === count) {
       boundaries.set(boundary.start, found);
       if (found !== -1) substitutionBoundaries(context).set(boundary.start, found);
+      else {
+        const failures = substitutionFailures(context);
+        failures.set(boundary.start, Math.max(failures.get(boundary.start) ?? -1, boundary.end));
+      }
       pending.pop();
     }
   }

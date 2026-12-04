@@ -6,7 +6,7 @@ import { print } from "../src/printer.ts";
 import { nodeOfType } from "./ast-helpers.ts";
 import { verify } from "./verify.ts";
 
-function characterReads(source: string): number {
+function characterReads(source: string, expectValid = true): number {
   const charCodeAt = String.prototype.charCodeAt;
   let count = 0;
   String.prototype.charCodeAt = function (index: number): number {
@@ -15,7 +15,7 @@ function characterReads(source: string): number {
   };
   try {
     const ast = parse(source);
-    assert.equal(ast.errors, undefined);
+    if (expectValid) assert.equal(ast.errors, undefined);
     JSON.stringify(ast);
   } finally {
     String.prototype.charCodeAt = charCodeAt;
@@ -476,6 +476,53 @@ test("heredocs beside and inside unquoted parameter expansions in $() still cons
     });
     assert.deepEqual(found, bodies, source);
     assert.equal(verify(source, ast), source);
+  }
+});
+
+test("<< inside $[ ] or an assignment subscript in a multi-line substitution is a shift (Bash 5.3.20)", () => {
+  for (const body of [
+    "echo $[1<<2]\n",
+    "a[1<<1]=5\n",
+    "a[1 << 1]+=5\n",
+    "a=([1<<1]=5)\n",
+    "a=(x [1<<1]=5)\n",
+    "echo $(echo $[1<<2]\n)\n",
+  ]) {
+    for (const [open, close] of [
+      ["$(", ")"],
+      ["<(", ")"],
+      [">(", ")"],
+    ]) {
+      const source = `echo ${open}${body}${close}\necho after`;
+      const ast = parse(source);
+      assert.equal(ast.errors, undefined, source);
+      assert.equal(ast.commands.length, 2, source);
+      const argument = nodeOfType(nodeOfType(ast.commands[0].command, "Command").args[0], "Word");
+      const script = nodeOfType(argument.parts?.[0], "CommandExpansion", "ProcessSubstitution").script!;
+      assert.equal(script.errors, undefined, source);
+      assert.equal(source.slice(script.pos, script.end), body, source);
+      assert.equal(verify(source, ast), source);
+    }
+  }
+
+  // Outside an assignment subscript, Bash reads `<<` as a heredoc and the substitution waits for its delimiter.
+  for (const source of ["x=$(declare a[1<<1]=5\n)\necho after", "x=$(echo a[1<<1]\n)\necho after"]) {
+    assert.deepEqual(
+      parse(source).errors?.map((error) => error.message),
+      ["unterminated command substitution"],
+      source,
+    );
+  }
+});
+
+test("nested unterminated substitutions ask the grammar for each end once", () => {
+  for (const [name, line] of [
+    ["unterminated substitutions", "x=$(echo a\n"],
+    ["malformed case bodies", "echo $(case x in a) echo hi)\n"],
+  ] as const) {
+    const small = characterReads(line.repeat(50), false);
+    const large = characterReads(line.repeat(100), false);
+    assert.ok(large < small * 5, `${name}: doubling increased character reads from ${small} to ${large}`);
   }
 });
 
