@@ -438,6 +438,31 @@ test("closing parentheses inside substitutions do not truncate extended globs", 
   if (command?.type === "Command") assert.equal(command.name?.value, "printf");
 });
 
+test("an extended glob ends at the parenthesis that balances it (Bash 5.3.20)", () => {
+  for (const [source, statements] of [
+    ["[[ a == @(${x:-)} ]] ; echo RAN #) ]]", ["[[ a == @(${x:-)} ]]", "echo RAN"]],
+    [
+      "[[ a != @($(case a in a) echo b;; esac) ]] && echo RAN #) ]]",
+      ["[[ a != @($(case a in a) echo b;; esac) ]] && echo RAN"],
+    ],
+    ["echo @(${x:-)} ; echo RAN #)", ["echo @(${x:-)}", "echo RAN"]],
+    ["echo @(${x:-(})x) ; echo RAN", ["echo @(${x:-(})x)", "echo RAN"]],
+    ["echo @(<(:)) ; echo RAN", ["echo @(<(:))", "echo RAN"]],
+    ["echo @($(case a in a) echo b;; esac)", ["echo @($(case a in a) echo b;; esac)"]],
+    ["case x in @(${x:-)}) echo A;; esac; echo RAN", ["case x in @(${x:-)}) echo A;; esac", "echo RAN"]],
+    ["echo {a,@(${x:-)}} ; echo RAN #)}", ["echo {a,@(${x:-)}}", "echo RAN"]],
+    ["echo @(a\")\"b|\\)|$')'|`echo \\)`) ; echo RAN", ["echo @(a\")\"b|\\)|$')'|`echo \\)`)", "echo RAN"]],
+  ] as const) {
+    const ast = parse(source);
+    assert.equal(ast.errors, undefined, source);
+    assert.deepEqual(
+      ast.commands.map((statement) => source.slice(statement.pos, statement.end)),
+      statements,
+      source,
+    );
+  }
+});
+
 test("unterminated extended globs report an error without truncating nested substitutions", () => {
   const src = "echo @(safe|$(danger)";
   const ast = parse(src);

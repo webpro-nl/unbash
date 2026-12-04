@@ -825,8 +825,43 @@ export class Lexer {
     return this.pos;
   }
 
-  // Only array assignment bodies take comments and leading `[` subscripts and reject operators;
-  // extglob shares this scanner, and `#` is pattern data there.
+  // Bash ends an extglob group at the `)` that balances it, counting parentheses as written: only
+  // quotes and backslashes are opaque, so a `)` inside `${…}`, `$(…)` or `<(…)` can close the group.
+  private findExtglobEnd(start: number): number {
+    const src = this.src;
+    const len = this.srcEnd;
+    const savedPos = this.pos;
+    const savedUnbalanced = this._unbalanced;
+    let depth = 1;
+    let pos = start;
+    while (pos < len) {
+      const ch = src.charCodeAt(pos);
+      if (ch === CH_RPAREN && --depth === 0) break;
+      if (ch === CH_LPAREN) depth++;
+      if (ch === CH_BACKSLASH) {
+        pos += 2;
+      } else if (ch === CH_SQUOTE || ch === CH_DQUOTE) {
+        this.pos = pos + 1;
+        if (ch === CH_SQUOTE) this.skipSQ();
+        else this.skipDQ();
+        pos = this.pos;
+      } else if (ch === CH_BACKTICK) {
+        pos++;
+        while (pos < len && src.charCodeAt(pos) !== CH_BACKTICK) pos += src.charCodeAt(pos) === CH_BACKSLASH ? 2 : 1;
+        pos++;
+      } else if (ch === CH_DOLLAR && src.charCodeAt(pos + 1) === CH_SQUOTE) {
+        pos = decodeAnsiCQuoted(src, pos + 2, len).end;
+      } else {
+        // `$$` consumes its second `$`, so a quote after it is plain.
+        pos += ch === CH_DOLLAR && src.charCodeAt(pos + 1) === CH_DOLLAR ? 2 : 1;
+      }
+    }
+    this.pos = savedPos;
+    this._unbalanced = savedUnbalanced;
+    return pos < len ? pos : -1;
+  }
+
+  // Only array assignment bodies take comments and leading `[` subscripts and reject operators.
   private findClosingShellDelimiter(
     start: number,
     end: number,
@@ -1008,7 +1043,7 @@ export class Lexer {
           this.extractBalanced();
           pos = this.pos;
         } else if (ch === CH_LPAREN && isExtglobOpen(src.charCodeAt(pos - 1))) {
-          const close = this.findClosingShellDelimiter(pos + 1, len, CH_RPAREN);
+          const close = this.findExtglobEnd(pos + 1);
           if (close === -1) break;
           pos = close + 1;
         } else {
@@ -2462,7 +2497,10 @@ export class Lexer {
           )
             break;
           const innerStart = pos + 1;
-          const close = this.findClosingShellDelimiter(innerStart, len, CH_RPAREN, prefixChar === CH_EQ);
+          const close =
+            prefixChar === CH_EQ
+              ? this.findClosingShellDelimiter(innerStart, len, CH_RPAREN, true)
+              : this.findExtglobEnd(innerStart);
           if (close === -1 && !scanning && !subscripts && assignmentState >= ASSIGNMENT_INDEX_BASE) break;
           if (
             ctx === LexContext.CommandStart &&
