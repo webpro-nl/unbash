@@ -6,12 +6,12 @@ function isHex(code: number): boolean {
   return (code >= 48 && code <= 57) || (code >= 65 && code <= 70) || (code >= 97 && code <= 102);
 }
 
-function codePoint(value: number, fallback: string): string {
-  try {
-    return String.fromCodePoint(value);
-  } catch {
-    return fallback;
-  }
+// Past U+10FFFF Bash extends UTF-8 to 4- to 6-byte forms up to 0x7FFFFFFF, and writes nothing beyond.
+// None of those bytes is UTF-8, so each becomes U+FFFD.
+function unicodeEscape(point: number): string {
+  if (point <= 0x10ffff) return String.fromCodePoint(point);
+  if (point > 0x7fffffff) return "";
+  return "\uFFFD".repeat(point < 0x200000 ? 4 : point < 0x4000000 ? 5 : 6);
 }
 
 // ignoreBOM keeps a leading EF BB BF as U+FEFF instead of stripping it from each run.
@@ -30,6 +30,13 @@ function readByteEscape(source: string, pos: number, limit: number) {
   const digitsStart = pos + 2;
   let end = digitsStart;
   if (escaped === 120) {
+    // `\x{` takes any number of hex digits and an optional `}`, keeping the low byte.
+    if (digitsStart < limit && source.charCodeAt(digitsStart) === 123) {
+      end++;
+      while (end < limit && isHex(source.charCodeAt(end))) end++;
+      const value = Number.parseInt(source.slice(Math.max(digitsStart + 1, end - 2), end) || "0", 16);
+      return { value, end: end < limit && source.charCodeAt(end) === 125 ? end + 1 : end };
+    }
     while (end < limit && end - digitsStart < 2 && isHex(source.charCodeAt(end))) end++;
     if (end === digitsStart) return undefined;
     return { value: Number.parseInt(source.slice(digitsStart, end), 16), end };
@@ -156,10 +163,9 @@ export function decodeAnsiCQuoted(source: string, start: number, limit: number) 
           value += `\\${escaped}`;
           break;
         }
-        const raw = source.slice(escapeStart, pos);
         const point = Number.parseInt(source.slice(digitsStart, pos), 16);
         if (point === 0 && nul === -1) nul = value.length;
-        value += codePoint(point, raw);
+        value += unicodeEscape(point);
         break;
       }
       default:

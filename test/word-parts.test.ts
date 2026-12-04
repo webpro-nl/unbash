@@ -217,6 +217,28 @@ test("ANSI-C byte escapes outside valid UTF-8 become U+FFFD", () => {
   );
 });
 
+test("ANSI-C \\x{…} keeps the low byte of any number of hex digits (Bash 5.3.20)", () => {
+  const src = String.raw`$'\x{65}\x{63}\x{68}\x{6f}' $'\x{141}' $'[\x{2d}n]' $'\x{0000041}' $'\x{41b' $'\x{c3}\x{a9}' $'a\x{}b' $'a\x{zz}b'`;
+  const c = getCmd(parse(src));
+
+  assert.equal(c.name!.value, "echo");
+  assert.deepEqual(
+    c.suffix.map((word) => nodeOfType(word, "Word").value),
+    ["A", "[-n]", "A", "\x1b", "é", "a", "a"],
+  );
+});
+
+test("ANSI-C \\U past U+10FFFF writes Bash's bytes or nothing (Bash 5.3.20)", () => {
+  const src = String.raw`$'ec\UFFFFFFFFho' $'a\U80000000b' $'\U110000' $'\U200000' $'\U7FFFFFFF' $'\U10FFFF'`;
+  const c = getCmd(parse(src));
+
+  assert.equal(c.name!.value, "echo");
+  assert.deepEqual(
+    c.suffix.map((word) => nodeOfType(word, "Word").value),
+    ["ab", "\uFFFD".repeat(4), "\uFFFD".repeat(5), "\uFFFD".repeat(6), "\u{10FFFF}"],
+  );
+});
+
 test("ANSI-C NUL escapes end the string", () => {
   const src = String.raw`read -r -d $'\0' $'a\0b'c $'\x00x' $'\400y' $'\c@z' $'\u0000u' $'\U00000000q' $'a\0\'b'c $'\xc3\xa9\0\xc3\xa9'`;
   const ast = parse(src);
