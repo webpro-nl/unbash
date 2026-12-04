@@ -1327,40 +1327,16 @@ export class Lexer {
   buildWordParts(startPos: number): WordPart[] | null {
     this._buildParts = true;
     this.pos = startPos;
-    // Handle process substitution words <(...) and >(...)
-    const ch = this.src.charCodeAt(startPos);
+    this.readWordText();
+    // A command word whose subscript holds a blank was bounded by the matched-pair rescan, so
+    // its parts need the same scan.
     if (
-      (ch === 0x3c /* < */ || ch === 0x3e) /* > */ &&
-      startPos + 1 < this.srcEnd &&
-      this.src.charCodeAt(startPos + 1) === 0x28 /* ( */
+      this.pos < this.srcEnd &&
+      this._wordAssignmentState !== undefined &&
+      this._wordAssignmentState >= ASSIGNMENT_INDEX_BASE
     ) {
-      this.pos = startPos + 2;
-      const inner = this.extractBalanced();
-      const text = this.src.slice(startPos, this.pos);
-      const part = this.processSubstitution(startPos, text, ch === 0x3c ? "<" : ">", inner);
-      // Continue reading any trailing word text (e.g., suffix after proc sub)
-      if (this.pos < this.srcEnd) {
-        this.readWordText();
-        if (this._wordParts) {
-          this._wordParts.unshift(part);
-        } else {
-          this._wordParts = [part];
-        }
-      } else {
-        this._wordParts = [part];
-      }
-    } else {
-      this.readWordText();
-      // A command word whose subscript holds a blank was bounded by the matched-pair rescan, so
-      // its parts need the same scan.
-      if (
-        this.pos < this.srcEnd &&
-        this._wordAssignmentState !== undefined &&
-        this._wordAssignmentState >= ASSIGNMENT_INDEX_BASE
-      ) {
-        this.pos = startPos;
-        this.readWordText(true);
-      }
+      this.pos = startPos;
+      this.readWordText(true);
     }
     return this._wordParts;
   }
@@ -1844,7 +1820,7 @@ export class Lexer {
     const nextPos = skipLineContinuations(src, this.pos, this.srcEnd);
     const next = nextPos < this.srcEnd ? src.charCodeAt(nextPos) : 0;
     if (next === CH_LPAREN && nextPos === this.pos) {
-      this.readProcessSubstitution(out, ch === CH_LT ? "<" : ">", tokenStart);
+      this.readProcessSubstitution(out, tokenStart);
       return true;
     }
     let op = "";
@@ -1903,18 +1879,6 @@ export class Lexer {
     this.skipSpacesAndTabs();
     if (this.pos < this.srcEnd) {
       const nc = src.charCodeAt(this.pos);
-      if ((nc === CH_LT || nc === CH_GT) && this.pos + 1 < this.srcEnd && src.charCodeAt(this.pos + 1) === CH_LPAREN) {
-        const psStart = this.pos;
-        this.pos += 2;
-        this.extractBalanced();
-        if (this._unbalanced) this.errors.push({ message: "unterminated process substitution", pos: psStart });
-        const psText = src.slice(psStart, this.pos);
-        setToken(out, Token.Redirect, op, tokenStart, this.pos);
-        out.content = psText;
-        out.targetPos = psStart;
-        out.targetEnd = this.pos;
-        return true;
-      }
       const targetPos = this.pos;
       if (nc !== CH_NL && nc !== CH_HASH) this.readRedirectTargetText();
       this.redirectToken(out, op, tokenStart, targetPos);
@@ -1942,12 +1906,10 @@ export class Lexer {
     out.targetEnd = hasTarget ? this.pos : targetPos;
   }
 
-  private readProcessSubstitution(out: TokenValue, operator: "<" | ">", tokenStart: number): void {
-    this.pos++; // skip (
-    this.extractBalanced();
-    if (this._unbalanced) this.errors.push({ message: "unterminated process substitution", pos: tokenStart });
-    const text = this.src.slice(tokenStart, this.pos);
-    setToken(out, Token.Word, text, tokenStart, this.pos);
+  private readProcessSubstitution(out: TokenValue, tokenStart: number): void {
+    this.pos = tokenStart;
+    this.readWordText(false, LexContext.Normal, true);
+    setSpanToken(out, Token.Word, tokenStart, this.pos, this._wordRaw);
   }
 
   // The delimiter is the word after quote removal: quote and escape segments may
@@ -2377,6 +2339,7 @@ export class Lexer {
       pos >= len ||
       (charType[exitCh] & 1 &&
         !(exitCh === CH_LPAREN && pos > fastStart && extglobPrefix[src.charCodeAt(pos - 1)]) &&
+        !((exitCh === CH_LT || exitCh === CH_GT) && src.charCodeAt(pos + 1) === CH_LPAREN) &&
         !subscripts)
     ) {
       this.pos = pos;
@@ -2552,6 +2515,38 @@ export class Lexer {
             } else if (bp) {
               litBuf += eg;
               hasGlobs = hasGlobs || hasGlobCharacters(eg);
+            }
+          }
+          continue;
+        }
+
+        // A process substitution is a word part: text on either side joins the same word.
+        if ((ch === CH_LT || ch === CH_GT) && pos + 1 < len && src.charCodeAt(pos + 1) === CH_LPAREN) {
+          const psStart = pos;
+          if (assignmentState >= 0 && assignmentState < ASSIGNMENT_INDEX_BASE) assignmentState = ASSIGNMENT_INVALID;
+          keywordEligible = false;
+          hasExpansions = true;
+          this.pos = pos + 2;
+          const inner = this.extractBalanced();
+          if (this._unbalanced) this.errors.push({ message: "unterminated process substitution", pos: psStart });
+          pos = this.pos;
+          lastValueChar = src.charCodeAt(pos - 1);
+          if (bt) {
+            const raw = src.slice(psStart, pos);
+            text += raw;
+            if (bp) {
+              if (psStart > litStart) {
+                parts!.push({
+                  type: "Literal",
+                  pos: litStart,
+                  end: psStart,
+                  value: litBuf,
+                  text: src.slice(litStart, psStart),
+                });
+                litBuf = "";
+              }
+              parts!.push(this.processSubstitution(psStart, raw, ch === CH_LT ? "<" : ">", inner));
+              litStart = pos;
             }
           }
           continue;

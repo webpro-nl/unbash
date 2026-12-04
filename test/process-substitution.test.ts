@@ -21,6 +21,51 @@ test("process substitution <() as word part", () => {
   assert.ok(nodeOfType(wp(src, nodeOfType(c.suffix[0], "Word"))![0], "ProcessSubstitution").script);
 });
 
+test("process substitution joins the text around it into one word (Bash 5.3.20)", () => {
+  for (const [source, words, statements] of [
+    ["echo <(:)#x; echo RAN", ["<(:)#x"], 2],
+    ["echo a<(:)#x; echo RAN", ["a<(:)#x"], 2],
+    ["echo <(echo y)\\\nx", ["<(echo y)\\\nx"], 1],
+    ["echo 2<(echo RAN) 2>(:)", ["2<(echo RAN)", "2>(:)"], 1],
+    ['echo x>(:)y "x"<(:) <(echo a)$(echo b) <(:)<(:)', ["x>(:)y", '"x"<(:)', "<(echo a)$(echo b)", "<(:)<(:)"], 1],
+  ] as const) {
+    const ast = parse(source);
+    assert.equal(ast.errors, undefined, source);
+    assert.equal(ast.commands.length, statements, source);
+    assert.deepEqual(args(getCmd(ast)), words, source);
+  }
+
+  const src = "echo 2<(echo RAN)#x";
+  const parts = wp(src, nodeOfType(getCmd(parse(src)).suffix[0], "Word"))!;
+  assert.deepEqual(
+    parts.map((part) => [part.type, part.text]),
+    [
+      ["Literal", "2"],
+      ["ProcessSubstitution", "<(echo RAN)"],
+      ["Literal", "#x"],
+    ],
+  );
+  const statement = nodeOfType(parts[1], "ProcessSubstitution").script?.commands[0];
+  assert.equal(statement && src.slice(statement.pos, statement.end), "echo RAN");
+});
+
+test("process substitution joins assignment values and redirect targets (Bash 5.3.20)", () => {
+  const assignment = parse("a=<(:)").commands[0].command;
+  assert.ok(assignment.type === "Command" && assignment.name === undefined);
+  const prefix = nodeOfType(assignment.prefix[0], "Assignment");
+  assert.deepEqual([assignment.prefix.length, prefix.name, nodeOfType(prefix.value, "Word").text], [1, "a", "<(:)"]);
+
+  const src = "cat < <(echo hi)x";
+  const c = getCmd(parse(src));
+  assert.deepEqual(args(c), []);
+  const target = nodeOfType(redirectsOf(c)[0], "Redirect").target!;
+  assert.equal(target.text, "<(echo hi)x");
+  assert.deepEqual(
+    wp(src, target)!.map((part) => part.type),
+    ["ProcessSubstitution", "Literal"],
+  );
+});
+
 test("process substitution >() as word part", () => {
   const src = "tee >(grep err)";
   const c = getCmd(parse(src));
