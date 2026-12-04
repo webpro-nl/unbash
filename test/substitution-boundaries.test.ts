@@ -324,6 +324,20 @@ test("materializing nested substitutions does not repeatedly scan every enclosin
   assert.ok(large < small * 5, `doubling nesting increased character reads from ${small} to ${large}`);
 });
 
+test("case words inside substitutions keep boundary scans linear", () => {
+  const quoted = (count: number) =>
+    characterReads('echo $(case x in esac; echo "' + "$(echo case) # ".repeat(count) + '") T');
+  const malformed = (count: number) => characterReads(": $(case esac)\n".repeat(count), false);
+  for (const [name, reads] of [
+    ["quoted siblings", quoted],
+    ["malformed case headers", malformed],
+  ] as const) {
+    const small = reads(32);
+    const large = reads(64);
+    assert.ok(large < small * 3, `${name}: doubling increased character reads from ${small} to ${large}`);
+  }
+});
+
 test("sibling substitution boundaries do not repeatedly parse preceding commands", () => {
   const sibling = "echo $(!(echo leaf)# )\necho tail); ";
   for (const [open, close] of [

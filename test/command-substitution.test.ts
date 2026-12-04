@@ -922,6 +922,105 @@ test("case is a keyword in a substitution only at a real word boundary", () => {
   assert.ok(parse("$(a\ncase x in)").errors);
 });
 
+function assertSubstitutionArgument(word: string) {
+  const source = `echo ${word} tail`;
+  const ast = parse(source);
+  assert.equal(ast.errors, undefined, source);
+  assert.deepEqual(args(getCmd(ast)), [word, "tail"], source);
+  assert.equal(verify(source, ast), source);
+}
+
+test("case as a command argument does not affect the substitution boundary (#30)", () => {
+  for (const word of [
+    "$(echo case)",
+    "<(echo case)",
+    '"$(echo case)"',
+    "$(echo case)$(echo y)",
+    "$(echo $(echo case) case)",
+    "$(echo in case)",
+    "$(echo case <(:)#x)",
+    "$(x=1 case)",
+    "$(>f case)",
+    "$(echo 2>&1 case)",
+    "$(echo $((a|(1))) case x in a)",
+    "$(((a|(1))); echo case x in a)",
+    "$([[ case == x ]])",
+    "$(a=(case x); echo)",
+    "$(case x in a) echo case;; esac)",
+    "$(case x in a) echo case esac;; b) :;; esac)",
+    "$(echo case esac $(echo $(!(foo)# ) case\n:)))",
+  ])
+    assertSubstitutionArgument(word);
+
+  // Bash rejects the `;;` after an argument named case; the substitution's script reports it.
+  const rejected = getCmd(parse("echo $(echo case x in a) b;; esac)")).args[0];
+  assert.ok(nodeOfType(nodeOfType(rejected, "Word").parts?.[0], "CommandExpansion").script?.errors);
+});
+
+test("case statements in every command position keep their substitution boundary", () => {
+  for (const word of [
+    "$(case x in esac)",
+    "$(case x\nin\na) :;;\nesac)",
+    "$(! case x in a) :;; esac)",
+    "$(time -p case x in a) :;; esac)",
+    "$(if case x in a) :;; esac; then :; fi)",
+    "$(if :; then case x in a) :;; esac; else case x in a) :;; esac; fi)",
+    "$(while case x in a) break;; esac; do case x in a) :;; esac; done)",
+    "$(: && case x in a) :;; esac || case x in a) :;; esac)",
+    "$(case x in a) :;; esac | case y in b) :;; esac)",
+    "$({ case x in a) :;; esac; })",
+    "$( (case x in a) :;; esac) )",
+    "$(f() { case x in a) :;; esac; }; f)",
+    "$(f() case x in a) :;; esac)",
+    "$(function f { case x in a) :;; esac; }; f)",
+    "$(coproc N { case x in a) :;; esac; })",
+    "$(case x in a) (case y in b) :;; esac);; esac)",
+    "$(case x in a) case y in b) :;; esac;; esac)",
+    "$(case x in a) :;& b) :;;& c) :; esac)",
+    "$(cat <<E\nx\nE\ncase x in a) :;; esac)",
+    "$(# comment\ncase x in a) :;; esac)",
+  ])
+    assertSubstitutionArgument(word);
+});
+
+test("case and esac that are not plainly command arguments keep their keyword tracking", () => {
+  for (const word of [
+    "$(case x in a) case y in esac esac)",
+    "$(case x in a) if :; then :; fi esac)",
+    "$(case x in a) { :; } esac)",
+    "$(echo ${ case x in a) :;; esac; })",
+    "$(case @(a|b) in esac)",
+    "$(case x in a) [[ case && esac ]];; b) :;; esac)",
+    "$(for i do case x in a) :;; esac; done)",
+    "$(select i do case x in a) break;; esac; done)",
+    "$(time echo case esac in)",
+    "$(time echo case; echo esac)",
+    "$(function case { :; }; echo esac)",
+    "$(case <(:) in a) :;; esac)",
+    "$(case x in a) :;\\\n; case) echo esac;; esac)",
+    "$(echo \\>|case x in a) :;; esac)",
+    "$(echo case; case x in a) echo esac;; b) :;; esac)",
+  ])
+    assertSubstitutionArgument(word);
+
+  const ast = parse(": $(case x in esac\\\n)\necho after");
+  assert.equal(ast.errors, undefined);
+  assert.equal(ast.commands.length, 2);
+});
+
+test("a case statement does not hide a later command behind a commented brace", () => {
+  const ast = parse("echo $(case x in esac; echo ${ : # {\n}) after\necho $(echo }) tail");
+  assert.equal(ast.errors, undefined);
+  assert.equal(ast.commands.length, 2);
+});
+
+test("nesting limits inside a case statement are reported on the enclosing script", () => {
+  let inner = "echo leaf";
+  for (let i = 0; i < 257; i++) inner = `echo $(${inner})`;
+  const ast = parse(`echo $(case x in a) ${inner};; esac)`);
+  assert.equal(ast.errors?.[0]?.message, "maximum command substitution nesting depth exceeded");
+});
+
 test("a $(( extent ignores comments, a $( ( extent does not", () => {
   // Bash finds a `$((` construct's extent with its arithmetic scanner, where `#` is an
   // ordinary character, and keeps that extent even when the body is a command list.

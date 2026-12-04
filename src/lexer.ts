@@ -234,6 +234,29 @@ function skipBlanks(source: string, pos: number, end: number): number {
   return pos;
 }
 
+function isMetachar(ch: number): boolean {
+  return ch < 128 && (charType[ch] & 1) !== 0;
+}
+
+// Whether the `case` word ending at `pos` can open `case WORD [newlines] in`. It cannot when the word
+// goes on, when `;`, `&`, `|`, `)` or a line break takes the subject's place, or when anything but
+// `in` follows a plain subject: such a `case` is an argument. Other subjects keep the keyword reading.
+function opensCaseStatement(src: string, pos: number, end: number): boolean {
+  let p = skipLineContinuations(src, pos, end);
+  if (p < end && !isMetachar(src.charCodeAt(p))) return false;
+  const subject = (p = skipBlanks(src, p, end));
+  while (p < end && (src.charCodeAt(p) >= 128 || charType[src.charCodeAt(p)] === 0)) p++;
+  if (p >= end) return true;
+  const next = src.charCodeAt(p);
+  if (next === CH_SEMI || next === CH_AMP || next === CH_PIPE || next === CH_RPAREN) return false;
+  if (p === subject) return next !== CH_NL;
+  if (next !== CH_SPACE && next !== CH_TAB && next !== CH_NL) return true;
+  for (p = skipBlanks(src, p, end); p < end && src.charCodeAt(p) === CH_NL;) p = skipBlanks(src, p + 1, end);
+  if (p >= end || src.charCodeAt(p) === CH_HASH) return true;
+  const after = skipLineContinuations(src, p + 2, end);
+  return src.startsWith("in", p) && (after >= end || isMetachar(src.charCodeAt(after)));
+}
+
 const arithmeticWordDelimiter = new Uint8Array(128);
 for (const ch of [
   CH_TAB,
@@ -4105,6 +4128,9 @@ export class Lexer {
     // pattern when nothing is open — otherwise it closes a pattern's leading `(`, an
     // extglob group, or a subshell in the case body, and must rebalance `depth`.
     let caseParens = 0;
+    // `case` words that cannot open a statement. The next `esac` is taken as such a word's argument
+    // partner (`echo case esac`, `[[ case && esac ]]`) rather than the end of a statement.
+    let argumentCases = 0;
     // Word-form parens resume mid-word; grammar parens resume where `#` can open a comment.
     const wordStartAfterParen: boolean[] = [];
     type Delimiter = { delimiter: string; strip: boolean; quoted: boolean };
@@ -4115,6 +4141,7 @@ export class Lexer {
       parens: number;
       caseDepth: number;
       caseParens: number;
+      argumentCases: number;
       arithBase: number;
       arithExtent: boolean;
       substitutions: number;
@@ -4249,6 +4276,7 @@ export class Lexer {
           depth = scope.depth + 1;
           caseDepth = 0;
           caseParens = 0;
+          argumentCases = 0;
           wordStartAfterParen.length = scope.parens + 1;
           ch = CH_RPAREN;
         }
@@ -4281,6 +4309,7 @@ export class Lexer {
             parens: wordStartAfterParen.length,
             caseDepth,
             caseParens,
+            argumentCases,
             arithBase,
             arithExtent,
             substitutions,
@@ -4289,6 +4318,7 @@ export class Lexer {
           });
           caseDepth = 0;
           caseParens = 0;
+          argumentCases = 0;
           arithBase = -1;
           arithExtent = false;
           checkedGrammar = false;
@@ -4342,6 +4372,7 @@ export class Lexer {
             scripts!.pop();
             caseDepth = scope.caseDepth;
             caseParens = scope.caseParens;
+            argumentCases = scope.argumentCases;
             arithBase = scope.arithBase;
             arithExtent = scope.arithExtent;
             substitutions = scope.substitutions;
@@ -4451,16 +4482,16 @@ export class Lexer {
               src.charCodeAt(wStart + 2) === 115 &&
               src.charCodeAt(wStart + 3) === 101
             ) {
-              caseDepth++;
+              if (opensCaseStatement(src, this.pos, len)) caseDepth++;
+              else argumentCases++;
             } else if (
               c0 === 101 &&
               src.charCodeAt(wStart + 1) === 115 &&
               src.charCodeAt(wStart + 2) === 97 &&
-              src.charCodeAt(wStart + 3) === 99 &&
-              caseDepth > 0
+              src.charCodeAt(wStart + 3) === 99
             ) {
-              caseDepth--;
-              if (caseDepth === 0) caseParens = 0;
+              if (argumentCases > 0) argumentCases--;
+              else if (caseDepth > 0 && --caseDepth === 0) caseParens = 0;
             }
           }
           wordStart = false;
