@@ -1697,7 +1697,9 @@ export class Lexer {
       if (pos >= len) break;
       ch = src.charCodeAt(pos);
       if (ch === CH_NL && ctx === LexContext.TestMode) {
-        pos++;
+        this.pos = pos + 1;
+        this.consumePendingHereDocs();
+        pos = this.pos;
         continue;
       }
       if (ch !== CH_HASH) break;

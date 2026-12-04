@@ -25,6 +25,18 @@ test("unquoted heredoc delimiters match complete logical lines", () => {
   }
 });
 
+test("a newline inside [[ ]] reads pending heredoc bodies (Bash 5.3.20)", () => {
+  for (const [source, printed] of [
+    ["cat <<! ; [[ -n x ||\n!\n-n y ]]\necho RAN\n!", "cat << !\n!\n[[ -n x || -n y ]]\necho RAN\n!"],
+    ["cat <<EOF; [[ -n a &&\nbody\nEOF\n-n b ]] && echo RAN", "cat << EOF\nbody\nEOF\n[[ -n a && -n b ]] && echo RAN"],
+    ["cat <<A <<B; [[ (\n1\nA\n2\nB\n-n x ) ]]; echo RAN", "cat << A << B\n1\nA\n2\nB\n[[ ( -n x ) ]]\necho RAN"],
+  ] as const) {
+    const ast = parse(source);
+    assert.equal(print(ast), printed, source);
+    assert.equal(ast.errors, undefined, source);
+  }
+});
+
 test("quoted delimiters keep physical lines and tab stripping keeps continued tabs", () => {
   for (const [source, body] of [
     ["cat <<'EOF'\nx\nEO\\\nF\nEOF\n", "x\nEO\\\nF\n"],
