@@ -116,6 +116,38 @@ test("literal single quotes in quoted defaults do not hide nested commands", () 
   assert.equal(print(JSON.parse(JSON.stringify(ast))), "echo \"${x:-'$(printf visible)'}\" tail");
 });
 
+test("a $' that closes a literal quote in a quoted default is not ANSI-C (Bash 5.3.20)", () => {
+  for (const [source, value, parts] of [
+    [
+      "echo \"${x:-'$'$(echo RAN)}\"",
+      "'$'$(echo RAN)",
+      [
+        ["Literal", "'$'"],
+        ["CommandExpansion", "$(echo RAN)"],
+      ],
+    ],
+    ["echo \"${x:+'$'}\"", "'$'", undefined],
+    [
+      "echo \"${x:-'a'$'\\t'}\"",
+      "'a'\t",
+      [
+        ["Literal", "'a'"],
+        ["AnsiCQuoted", "$'\\t'"],
+      ],
+    ],
+  ] as const) {
+    const ast = parse(source);
+    assert.equal(ast.errors, undefined, source);
+    const operand = getOperand(getQuotedParam(nodeOfType(getCmd(ast).suffix[0], "Word")))!;
+    assert.equal(operand.value, value, source);
+    assert.deepEqual(
+      operand.parts?.map((part) => [part.type, part.text]),
+      parts,
+      source,
+    );
+  }
+});
+
 test("quoted default context propagates through nested parameters", () => {
   const source = "echo \"${x:-${y:-'$(printf visible)'}}\"";
   const ast = parse(source);

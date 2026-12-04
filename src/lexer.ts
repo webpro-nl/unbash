@@ -2809,6 +2809,9 @@ export class Lexer {
     let litStart = 0;
     let preserveLiteral = false;
     let hasGlobs = false;
+    // Bash pairs the literal single quotes of a quoted operand while reading it, so `$'` cannot open
+    // ANSI-C quoting where its quote closes such a pair.
+    let singleQuoted = false;
     if (bp) {
       parts = [];
       litStart = pos;
@@ -2908,7 +2911,7 @@ export class Lexer {
         continue;
       }
 
-      if (ch === CH_DOLLAR) {
+      if (ch === CH_DOLLAR && !(singleQuoted && src.charCodeAt(pos + 1) === CH_SQUOTE)) {
         const dollarStart = pos;
         this.pos = pos;
         this.readDollar(insideDoubleQuotes);
@@ -2988,6 +2991,7 @@ export class Lexer {
         continue;
       }
 
+      if (ch === CH_SQUOTE) singleQuoted = !singleQuoted;
       text += src[pos];
       if (bp) {
         litBuf += src[pos];
