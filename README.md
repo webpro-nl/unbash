@@ -195,14 +195,14 @@ from 11 isolated runs per parser and workload, on Apple M1 Pro/32GB with Node.js
 
 | Parser                       | short (1.1KiB) | advanced (0.9KiB) | medium (150KiB) | large (970KiB) |
 | ---------------------------- | -------------: | ----------------: | --------------: | -------------: |
-| **unbash v6**                |       **79.2** |          **72.7** |       **102.6** |      **121.2** |
-| unbash v5                    |   79.5 (1.00x) |      73.3 (0.99x) |   103.6 (0.99x) |  116.6 (1.04x) |
-| unbash v4                    |   80.8 (0.98x) |      73.5 (0.99x) |    99.8 (1.03x) |  114.5 (1.06x) |
-| tree-sitter-bash (native)    |     4.23 (19x) |        5.95 (12x) |      15.04 (7x) |    11.88 (10x) |
-| tree-sitter-bash (WASM)      |     5.08 (16x) |        5.47 (13x) |      8.50 (12x) |     8.12 (15x) |
-| sh-syntax                    |   0.04 (1838x) |      0.06 (1264x) |      8.80 (12x) |     14.32 (8x) |
-| bash-parser                  |    0.28 (287x) |               n/a |             n/a |            n/a |
-| @ericcornelissen/bash-parser |    0.25 (313x) |               n/a |             n/a |            n/a |
+| **unbash v6**                |       **79.2** |          **71.5** |       **104.1** |      **117.6** |
+| unbash v5                    |   79.5 (1.00x) |      74.0 (0.97x) |   104.0 (1.00x) |  116.8 (1.01x) |
+| unbash v4                    |   81.3 (0.97x) |      73.8 (0.97x) |   100.6 (1.03x) |  114.2 (1.03x) |
+| tree-sitter-bash (native)    |     4.20 (19x) |        5.97 (12x) |      15.35 (7x) |    12.17 (10x) |
+| tree-sitter-bash (WASM)      |     5.10 (16x) |        5.51 (13x) |      8.53 (12x) |     8.17 (14x) |
+| sh-syntax                    |   0.04 (1823x) |      0.06 (1243x) |      8.93 (12x) |     14.56 (8x) |
+| bash-parser                  |    0.27 (289x) |               n/a |             n/a |            n/a |
+| @ericcornelissen/bash-parser |    0.25 (317x) |               n/a |             n/a |            n/a |
 
 Run the isolated suite using Node.js 24.2+:
 
